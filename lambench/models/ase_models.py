@@ -15,6 +15,7 @@ from ase.constraints import FixSymmetry
 from ase.filters import FrechetCellFilter
 from ase.io import write
 from ase.optimize import FIRE
+from ase.optimize.optimize import Optimizer
 from dpdata.data_type import (
     Axis,
     DataType,
@@ -67,7 +68,7 @@ class ASEModel(BaseLargeAtomModel):
 
         run_ase_relaxation(atoms: Atoms, calc: Calculator, fmax: float = 5e-3, steps: int = 500,
                            fix_symmetry: bool = True, relax_cell: bool = True) -> Optional[Atoms]:
-            A static method that relaxes an atomic structure using the FIRE optimizer. It optionally
+            A static method that relaxes an atomic structure using FIRE by default. It optionally
             applies symmetry constraints and cell relaxation. In case of an exception during the
             relaxation process, the method logs the error and returns None.
 
@@ -556,20 +557,35 @@ class ASEModel(BaseLargeAtomModel):
         fix_symmetry: bool = True,
         relax_cell: bool = True,
         observer: Callable | None = None,
+        *,
+        optimizer: Callable[..., Optimizer] = FIRE,
+        convergence_check: Callable[[Atoms], bool] | None = None,
     ) -> Atoms | None:
+        """Relax atoms using an ASE optimizer.
+
+        A custom convergence check runs before the first step and after each step.
+        When provided, it must pass within the step limit for atoms to be returned.
+        """
         atoms.calc = calc
         if fix_symmetry:
             atoms.set_constraint(FixSymmetry(atoms))
-        if relax_cell:
-            atoms = FrechetCellFilter(atoms)
-        opt = FIRE(atoms, trajectory=None, logfile=None)
-        if observer:
-            opt.insert_observer(observer, atoms=opt.atoms)
-        try:
-            opt.run(fmax=fmax, steps=steps)
-        except Exception as e:
-            logging.error(f"Relaxation failed: {e}")
-            return None
-        if relax_cell:
-            atoms = atoms.atoms
-        return atoms
+        target = FrechetCellFilter(atoms) if relax_cell else atoms
+        with optimizer(target, trajectory=None, logfile=None) as opt:
+            if observer:
+                opt.insert_observer(observer, atoms=opt.atoms)
+            try:
+                if convergence_check is None:
+                    opt.run(fmax=fmax, steps=steps)
+                    return atoms
+
+                # Step directly because ASE's run loop reads energies for logging.
+                for step in range(steps + 1):
+                    opt.call_observers()
+                    if convergence_check(atoms):
+                        return atoms
+                    if step < steps:
+                        opt.step()
+                        opt.nsteps += 1
+            except Exception as e:
+                logging.error(f"Relaxation failed: {e}")
+        return None

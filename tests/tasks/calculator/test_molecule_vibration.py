@@ -28,12 +28,12 @@ class BondSpring(Calculator):
         }
 
 
-def _run_task(name, data, model_data, mock_record_count):
+def _run_task(name, data, model_data, mock_record_count, calculator):
     mock_record_count.return_value = 0
     model_data["model_metadata"]["use_separate_spin_charge"] = True
     [(task, model)] = gather_task_type([model_data], CalculatorTask, [name])
     task.test_data = data
-    model.calc = BondSpring()
+    model.calc = calculator
     return model.evaluate(task)["metrics"]
 
 
@@ -90,15 +90,18 @@ def test_gscdb_uses_energy_difference_and_unpads_frames(
         ],
     )
 
-    metrics = _run_task("gscdb_v30", data, valid_model_data, mock_record_count)
+    metrics = _run_task(
+        "gscdb_v30", data, valid_model_data, mock_record_count, BondSpring()
+    )
 
     assert metrics == pytest.approx(
         {"mae_cm1": 0, "rmse_cm1": 0, "median_absolute_error_cm1": 0}, abs=0.01
     )
 
 
-def test_vibfreq_projects_rigid_modes_and_records_failed_spectrum(
-    tmp_path, valid_model_data, mock_record_count, caplog
+@pytest.mark.parametrize("max_steps", [100, 0])
+def test_vibfreq_requires_relaxation_and_a_stable_spectrum(
+    tmp_path, valid_model_data, mock_record_count, caplog, max_steps
 ):
     manifest = {
         "suite_id": "vibfreq",
@@ -110,7 +113,7 @@ def test_vibfreq_projects_rigid_modes_and_records_failed_spectrum(
             "cutoff_multiplier": 1.25,
         },
         "protocol": {
-            "max_steps": 100,
+            "max_steps": max_steps,
             "max_step_angstrom": 0.04,
             "fmax_eV_angstrom": 1e-4,
             "frms_eV_angstrom": 1e-4,
@@ -155,7 +158,21 @@ def test_vibfreq_projects_rigid_modes_and_records_failed_spectrum(
         ],
     )
 
-    metrics = _run_task("vibfreq", tmp_path, valid_model_data, mock_record_count)
+    calculator = BondSpring()
+    calculator.implemented_properties = ["forces"]
+    metrics = _run_task(
+        "vibfreq", tmp_path, valid_model_data, mock_record_count, calculator
+    )
+
+    assert "VIBFREQ unstable failed: imaginary_vibrational_mode" in caplog.text
+    if max_steps == 0:
+        assert metrics == {
+            "harmonic_mae_cm1": None,
+            "experimental_mae_cm1": None,
+            "success_rate": 0,
+        }
+        assert "VIBFREQ stable failed: optimization_not_converged" in caplog.text
+        return
 
     # For a diatomic stretch, the only frequency is proportional to sqrt(k / reduced mass).
     harmonic = 521.4708 * np.sqrt(4 / (2 / 3))
@@ -167,4 +184,3 @@ def test_vibfreq_projects_rigid_modes_and_records_failed_spectrum(
         },
         abs=0.01,
     )
-    assert "VIBFREQ unstable failed: imaginary_vibrational_mode" in caplog.text
