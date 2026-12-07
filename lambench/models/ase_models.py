@@ -571,25 +571,30 @@ class ASEModel(BaseLargeAtomModel):
         atoms.calc = calc
         if fix_symmetry:
             atoms.set_constraint(FixSymmetry(atoms))
-        target = FrechetCellFilter(atoms) if relax_cell else atoms
+        if relax_cell:
+            atoms = FrechetCellFilter(atoms)
         optimizer_factory = FIRE if optimizer is None else optimizer
-        opt = optimizer_factory(target, trajectory=None, logfile=None)
+        opt = optimizer_factory(atoms, trajectory=None, logfile=None)
         if observer:
             opt.insert_observer(observer, atoms=opt.atoms)
         try:
             if convergence_check is None:
                 opt.run(fmax=fmax, steps=steps)
-                return atoms
-
-            # Step directly because ASE's run loop reads energies for logging.
-            with opt:
-                for step in range(steps + 1):
-                    opt.call_observers()
-                    if convergence_check(atoms):
-                        return atoms
-                    if step < steps:
-                        opt.step()
-                        opt.nsteps += 1
+            else:
+                # Step directly because ASE's run loop reads energies for logging.
+                with opt:
+                    for step in range(steps + 1):
+                        opt.call_observers()
+                        if convergence_check(atoms.atoms if relax_cell else atoms):
+                            break
+                        if step < steps:
+                            opt.step()
+                            opt.nsteps += 1
+                    else:
+                        return None
         except Exception as e:
             logging.error(f"Relaxation failed: {e}")
-        return None
+            return None
+        if relax_cell:
+            atoms = atoms.atoms
+        return atoms
