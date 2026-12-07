@@ -92,13 +92,13 @@ def test_gscdb_uses_energy_difference_and_unpads_frames(
 
     metrics = _run_task("gscdb_v30", data, valid_model_data, mock_record_count)
 
-    assert metrics["modes"] == 1
-    assert metrics["frames"] == 3
-    assert metrics["mae_cm1"] == pytest.approx(0, abs=0.01)
+    assert metrics == pytest.approx(
+        {"mae_cm1": 0, "rmse_cm1": 0, "median_absolute_error_cm1": 0}, abs=0.01
+    )
 
 
 def test_vibfreq_projects_rigid_modes_and_records_failed_spectrum(
-    tmp_path, valid_model_data, mock_record_count
+    tmp_path, valid_model_data, mock_record_count, caplog
 ):
     manifest = {
         "suite_id": "vibfreq",
@@ -159,8 +159,12 @@ def test_vibfreq_projects_rigid_modes_and_records_failed_spectrum(
 
     # For a diatomic stretch, the only frequency is proportional to sqrt(k / reduced mass).
     harmonic = 521.4708 * np.sqrt(4 / (2 / 3))
-    assert metrics["harmonic_mae_cm1"] == pytest.approx(harmonic - 1000, abs=0.01)
-    assert metrics["experimental_mae_cm1"] == pytest.approx(harmonic - 900, abs=0.01)
-    assert metrics["success_rate"] == 0.5
-    assert metrics["mode_errors_cm1"].keys() == {"stable/mode_1"}
-    assert metrics["failures"] == {"unstable": "imaginary_vibrational_mode"}
+    assert metrics == pytest.approx(
+        {
+            "harmonic_mae_cm1": harmonic - 1000,
+            "experimental_mae_cm1": harmonic - 900,
+            "success_rate": 0.5,
+        },
+        abs=0.01,
+    )
+    assert "VIBFREQ unstable failed: imaginary_vibrational_mode" in caplog.text

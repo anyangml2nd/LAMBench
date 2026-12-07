@@ -69,7 +69,7 @@ def _predict_energies(
     return energies
 
 
-def run_gscdb_v30(model: ASEModel, test_data: Path) -> dict:
+def run_inference(model: ASEModel, test_data: Path) -> dict[str, float]:
     manifest = json.loads((test_data / "manifest.json").read_text())
     suites = json.loads((test_data / "suites.json").read_text())
     suite = next(suite for suite in suites if suite["id"] == "V30")
@@ -88,7 +88,6 @@ def run_gscdb_v30(model: ASEModel, test_data: Path) -> dict:
     energies = _predict_energies(model, test_data, structures, manifest["type_map"])
 
     errors = []
-    negative_curvature_modes = 0
     for row in rows:
         # Sum the nearly cancelling total energies before converting units.
         difference_hartree = (
@@ -99,14 +98,10 @@ def run_gscdb_v30(model: ASEModel, test_data: Path) -> dict:
             / HARTREE_EV
         )
         prediction = _frequency(difference_hartree, row["finite_difference_step"])
-        negative_curvature_modes += prediction < 0
         errors.append(abs(prediction - row["reference_value"]))
 
     return {
         "mae_cm1": math.fsum(errors) / len(errors),
         "rmse_cm1": math.sqrt(math.fsum(error**2 for error in errors) / len(errors)),
         "median_absolute_error_cm1": median(errors),
-        "modes": len(errors),
-        "frames": len(energies),
-        "negative_curvature_modes": negative_curvature_modes,
     }

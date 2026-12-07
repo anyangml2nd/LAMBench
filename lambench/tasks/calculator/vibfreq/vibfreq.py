@@ -43,6 +43,7 @@ def _bonds(
 
 
 def _relax(atoms: Atoms, protocol: dict) -> None:
+    """Apply the VIBFREQ BFGS protocol with force and displacement thresholds."""
     start = previous = atoms.get_positions()
     with BFGS(atoms, logfile=None, maxstep=protocol["max_step_angstrom"]) as optimizer:
         for step in range(protocol["max_steps"] + 1):
@@ -154,9 +155,9 @@ def _molecule_frequencies(
     return fine
 
 
-def run_vibfreq(
+def run_inference(
     model: ASEModel, test_data: Path, experimental_scale: str = "raw"
-) -> dict:
+) -> dict[str, float | None]:
     manifest = json.loads((test_data / "manifest.json").read_text())
     if manifest["suite_id"] != "vibfreq" or manifest["readiness"] != "ready":
         raise ValueError(f"Invalid VIBFREQ release at {test_data}")
@@ -180,8 +181,8 @@ def run_vibfreq(
         raise ValueError("Incomplete VIBFREQ release coverage")
 
     calc = model.calc
-    mode_errors = {}
-    failures = {}
+    harmonic_errors = []
+    experimental_errors = []
     for frame in frames:
         molecule_id = frame["id"]
         rows = labels[molecule_id]
@@ -194,7 +195,6 @@ def run_vibfreq(
                 model, calc, frame, protocol, manifest["molecule_count_protocol"]
             )
         except (ValueError, RuntimeError) as exc:
-            failures[molecule_id] = str(exc)
             logger.warning("VIBFREQ %s failed: %s", molecule_id, exc)
             continue
         for row in rows:
@@ -206,28 +206,15 @@ def run_vibfreq(
                     for boundary in scaling["region_boundaries_cm1"]
                 )
                 factor = factor[region]
-            mode_errors[row["id"]] = {
-                "harmonic": harmonic - row["reference"],
-                "experimental": harmonic * factor - row["reference_experimental"],
-            }
+            harmonic_errors.append(abs(harmonic - row["reference"]))
+            experimental_errors.append(
+                abs(harmonic * factor - row["reference_experimental"])
+            )
 
     return {
-        "harmonic_mae_cm1": mean(
-            abs(errors["harmonic"]) for errors in mode_errors.values()
-        )
-        if mode_errors
+        "harmonic_mae_cm1": mean(harmonic_errors) if harmonic_errors else None,
+        "experimental_mae_cm1": mean(experimental_errors)
+        if experimental_errors
         else None,
-        "experimental_mae_cm1": mean(
-            abs(errors["experimental"]) for errors in mode_errors.values()
-        )
-        if mode_errors
-        else None,
-        "success_rate": len(mode_errors) / len(mode_ids),
-        "successful_modes": len(mode_errors),
-        "expected_modes": len(mode_ids),
-        "successful_molecules": len(frames) - len(failures),
-        "attempted_molecules": len(frames),
-        "experimental_scale": experimental_scale,
-        "mode_errors_cm1": mode_errors,
-        "failures": failures,
+        "success_rate": len(harmonic_errors) / len(mode_ids),
     }

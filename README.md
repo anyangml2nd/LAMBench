@@ -64,10 +64,10 @@ set those paths to the corresponding mounted `/bohr/...` directories.
 lambench --local --tasks gscdb_v30 vibfreq --models MODEL_NAME
 ```
 
-V30 reports the frequency MAE from fixed-geometry energies. VIBFREQ reports
-harmonic and experimental MAE after relaxation, along with mode coverage and
-per-mode errors in cm⁻¹. `experimental_scale` defaults to `raw` and also accepts
-`paper_uniform` or `paper_regions`.
+V30 reports frequency errors from fixed-geometry energies. VIBFREQ reports
+harmonic and experimental MAE after relaxation and the fraction of modes
+successfully evaluated. Frequency errors are in cm⁻¹. `experimental_scale`
+defaults to `raw` and also accepts `paper_uniform` or `paper_regions`.
 
 ## Contributing
 
