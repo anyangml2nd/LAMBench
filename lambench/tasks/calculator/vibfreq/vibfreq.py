@@ -14,7 +14,7 @@ from ase import Atoms
 from ase.io import read
 from ase.optimize import BFGS
 
-from lambench.tasks.calculator.molecule_utils import attach_molecule_calculator
+from lambench.tasks.calculator.vibfreq.utils import attach_molecule_calculator
 
 if TYPE_CHECKING:
     from lambench.models.ase_models import ASEModel
