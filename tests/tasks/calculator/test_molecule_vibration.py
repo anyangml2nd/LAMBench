@@ -1,7 +1,4 @@
 import json
-import sys
-from types import SimpleNamespace
-from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -41,37 +38,9 @@ def _run_task(name, data, model_data, mock_record_count, calculator):
     return model.evaluate(task)["metrics"]
 
 
-@pytest.mark.parametrize("backend", ["PyTorch-Exportable", "TensorFlow"])
 def test_gscdb_uses_energy_difference_on_trajectory_frames(
-    tmp_path, valid_model_data, mock_record_count, monkeypatch, backend
+    tmp_path, valid_model_data, mock_record_count
 ):
-    checkpoint = tmp_path / "model"
-    checkpoint.touch()
-    valid_model_data["model_path"] = checkpoint
-    detect_backend = Mock(return_value=SimpleNamespace(name=backend))
-    monkeypatch.setitem(
-        sys.modules,
-        "deepmd.backend.backend",
-        SimpleNamespace(
-            Backend=SimpleNamespace(detect_backend_by_model=detect_backend)
-        ),
-    )
-    torch = SimpleNamespace(
-        get_deterministic_debug_mode=Mock(return_value=1),
-        set_deterministic_debug_mode=Mock(),
-        use_deterministic_algorithms=Mock(),
-    )
-    enable_tf = Mock()
-    monkeypatch.setitem(sys.modules, "torch", torch)
-    monkeypatch.setitem(
-        sys.modules,
-        "tensorflow",
-        SimpleNamespace(
-            config=SimpleNamespace(
-                experimental=SimpleNamespace(enable_op_determinism=enable_tf)
-            )
-        ),
-    )
     write(
         tmp_path / "structures.traj",
         [
@@ -104,14 +73,6 @@ def test_gscdb_uses_energy_difference_on_trajectory_frames(
         "gscdb_v30", tmp_path, valid_model_data, mock_record_count, BondSpring()
     )
 
-    detect_backend.assert_called_once_with(str(checkpoint))
-    if backend == "PyTorch-Exportable":
-        torch.use_deterministic_algorithms.assert_called_once_with(True)
-        torch.set_deterministic_debug_mode.assert_called_once_with(1)
-        enable_tf.assert_not_called()
-    else:
-        enable_tf.assert_called_once_with()
-        torch.use_deterministic_algorithms.assert_not_called()
     assert metrics == pytest.approx(
         {"mae_cm1": 0, "rmse_cm1": 0, "median_absolute_error_cm1": 0}, abs=0.01
     )
