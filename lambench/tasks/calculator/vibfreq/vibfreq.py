@@ -29,6 +29,67 @@ CM1_FACTOR = math.sqrt(1.602176634e-19 / (1e-20 * 1.66053906660e-27)) / (
 )
 
 
+def run_inference(model: ASEModel, test_data: Path) -> dict[str, float | None]:
+    manifest = json.loads((test_data / "manifest.json").read_text())
+    if manifest["suite_id"] != "vibfreq" or manifest["readiness"] != "ready":
+        raise ValueError(f"Invalid VIBFREQ release at {test_data}")
+    cases = _load_cases(test_data, manifest)
+    protocol = manifest["protocol"]
+    bond_protocol = manifest["molecule_count_protocol"]
+
+    calc = model.calc
+    harmonic_errors = []
+    experimental_errors = []
+    for frame, modes in cases:
+        try:
+            frequencies = _molecule_frequencies(
+                model, calc, frame, protocol, bond_protocol
+            )
+        except (ValueError, RuntimeError) as exc:
+            logger.warning("VIBFREQ %s failed: %s", frame["id"], exc)
+            continue
+        for harmonic, mode in zip(frequencies.tolist(), modes, strict=True):
+            harmonic_errors.append(abs(harmonic - mode["reference"]))
+            experimental_errors.append(abs(harmonic - mode["reference_experimental"]))
+
+    successful_modes = len(harmonic_errors)
+    return {
+        "harmonic_mae_cm1": mean(harmonic_errors) if successful_modes else None,
+        "experimental_mae_cm1": mean(experimental_errors) if successful_modes else None,
+        "success_rate": successful_modes / manifest["observations"],
+    }
+
+
+def _load_cases(test_data: Path, manifest: dict) -> list[tuple[dict, list[dict]]]:
+    frames = list(read_jsonl(test_data / "frames.jsonl.gz"))
+    observables = list(read_jsonl(test_data / "observables.jsonl.gz"))
+    modes_by_molecule = defaultdict(list)
+    for mode in observables:
+        modes_by_molecule[mode["terms"][0][0]].append(mode)
+
+    if (
+        len(frames) != manifest["structures"]
+        or {frame["id"] for frame in frames} != modes_by_molecule.keys()
+        or not observables
+        or len(observables) != manifest["observations"]
+        or len({mode["id"] for mode in observables}) != len(observables)
+    ):
+        raise ValueError("Incomplete VIBFREQ release coverage")
+
+    cases = []
+    for frame in frames:
+        molecule_id = frame["id"]
+        modes = sorted(
+            modes_by_molecule[molecule_id], key=lambda mode: mode["harmonic_rank"]
+        )
+        if [mode["harmonic_rank"] for mode in modes] != list(
+            range(frame["expected_modes"])
+        ):
+            raise ValueError(f"Incomplete VIBFREQ mode labels for {molecule_id}")
+        cases.append((frame, modes))
+    return cases
+
+
 def _bonds(
     atoms: Atoms, radii: dict[str, float], cutoff: float
 ) -> list[tuple[int, int]]:
@@ -45,8 +106,9 @@ def _bonds(
 def _relax(atoms: Atoms, protocol: dict) -> None:
     """Apply the VIBFREQ BFGS protocol with force and displacement thresholds."""
     start = previous = atoms.get_positions()
+    max_steps = protocol["max_steps"]
     with BFGS(atoms, logfile=None, maxstep=protocol["max_step_angstrom"]) as optimizer:
-        for step in range(protocol["max_steps"] + 1):
+        for step in range(max_steps + 1):
             positions = atoms.get_positions()
             if (
                 not np.isfinite(positions).all()
@@ -65,7 +127,7 @@ def _relax(atoms: Atoms, protocol: dict) -> None:
                 <= protocol["displacement_rms_angstrom"]
             ):
                 return
-            if step < protocol["max_steps"]:
+            if step < max_steps:
                 previous = positions
                 optimizer.step()
     raise ValueError("optimization_not_converged")
@@ -91,7 +153,10 @@ def _finite_hessian(atoms: Atoms, step: float) -> np.ndarray:
     return (hessian + hessian.T) / 2
 
 
-def _frequencies(atoms: Atoms, hessian: np.ndarray, linear: bool) -> np.ndarray:
+def _vibrational_spectra(
+    atoms: Atoms, linear: bool, steps: list[float]
+) -> list[np.ndarray]:
+    """Use the same mass weighting and vibrational basis for both step sizes."""
     masses = atoms.get_masses()
     roots = np.sqrt(masses)
     centered = atoms.positions - atoms.get_center_of_mass()
@@ -99,18 +164,22 @@ def _frequencies(atoms: Atoms, hessian: np.ndarray, linear: bool) -> np.ndarray:
     translations = [np.tile(axis, (len(atoms), 1)) for axis in axes]
     rotations = [np.cross(centered, axis) for axis in axes]
     rigid = [(mode * roots[:, None]).ravel() for mode in translations + rotations]
-    u, singular, _ = np.linalg.svd(np.stack(rigid, axis=1), full_matrices=True)
+    vectors, singular, _ = np.linalg.svd(np.stack(rigid, axis=1), full_matrices=True)
     rank = 5 if linear else 6
     if linear and singular[-1] > max(singular[0], 1) * 1e-4:
         raise ValueError("linear_reference_became_bent")
     if singular[rank - 1] < singular[0] * 1e-7:
         raise ValueError("rigid_mode_rank_mismatch")
 
-    basis = u[:, rank:]
+    basis = vectors[:, rank:]
     mass_weights = np.repeat(roots, 3)
-    weighted = hessian / mass_weights[:, None] / mass_weights[None, :]
-    eigenvalues = np.linalg.eigvalsh(basis.T @ weighted @ basis)
-    return np.sign(eigenvalues) * np.sqrt(np.abs(eigenvalues)) * CM1_FACTOR
+    spectra = []
+    for step in steps:
+        hessian = _finite_hessian(atoms, step)
+        weighted = hessian / mass_weights[:, None] / mass_weights[None, :]
+        eigenvalues = np.linalg.eigvalsh(basis.T @ weighted @ basis)
+        spectra.append(np.sign(eigenvalues) * np.sqrt(np.abs(eigenvalues)) * CM1_FACTOR)
+    return spectra
 
 
 def _molecule_frequencies(
@@ -127,11 +196,11 @@ def _molecule_frequencies(
     )
     radii = bond_protocol["radii_angstrom"]
     cutoff = bond_protocol["cutoff_multiplier"]
-    initial_bonds = _bonds(atoms, radii, cutoff)
-    if initial_bonds != sorted(tuple(sorted(pair)) for pair in frame["source_bonds"]):
+    source_bonds = sorted(tuple(sorted(pair)) for pair in frame["source_bonds"])
+    if _bonds(atoms, radii, cutoff) != source_bonds:
         raise ValueError("starting_geometry_graph_mismatch")
     _relax(atoms, protocol)
-    if _bonds(atoms, radii, cutoff) != initial_bonds:
+    if _bonds(atoms, radii, cutoff) != source_bonds:
         raise ValueError("optimized_connectivity_changed")
     for check in frame.get("conformer_checks", []):
         angle = atoms.get_dihedral(*check["indices"])
@@ -139,10 +208,9 @@ def _molecule_frequencies(
         if abs(error) > check["tolerance_degrees"]:
             raise ValueError("specified_conformer_changed")
 
-    coarse, fine = [
-        _frequencies(atoms, _finite_hessian(atoms, step), frame["linear"])
-        for step in protocol["finite_difference_steps_angstrom"]
-    ]
+    coarse, fine = _vibrational_spectra(
+        atoms, frame["linear"], protocol["finite_difference_steps_angstrom"]
+    )
     if len(fine) != frame["expected_modes"]:
         raise ValueError("vibrational_mode_count_mismatch")
     tolerance = protocol["frequency_convergence_abs_cm1"] + protocol[
@@ -153,54 +221,3 @@ def _molecule_frequencies(
     if fine.min() < protocol["imaginary_failure_below_cm1"]:
         raise ValueError("imaginary_vibrational_mode")
     return fine
-
-
-def run_inference(model: ASEModel, test_data: Path) -> dict[str, float | None]:
-    manifest = json.loads((test_data / "manifest.json").read_text())
-    if manifest["suite_id"] != "vibfreq" or manifest["readiness"] != "ready":
-        raise ValueError(f"Invalid VIBFREQ release at {test_data}")
-    protocol = manifest["protocol"]
-
-    labels = defaultdict(list)
-    for row in read_jsonl(test_data / "observables.jsonl.gz"):
-        labels[row["terms"][0][0]].append(row)
-    frames = list(read_jsonl(test_data / "frames.jsonl.gz"))
-    mode_ids = {row["id"] for rows in labels.values() for row in rows}
-    if (
-        len(frames) != manifest["structures"]
-        or {frame["id"] for frame in frames} != labels.keys()
-        or len(mode_ids) != sum(map(len, labels.values()))
-        or len(mode_ids) != manifest["observations"]
-        or not mode_ids
-    ):
-        raise ValueError("Incomplete VIBFREQ release coverage")
-
-    calc = model.calc
-    harmonic_errors = []
-    experimental_errors = []
-    for frame in frames:
-        molecule_id = frame["id"]
-        rows = labels[molecule_id]
-        if sorted(row["harmonic_rank"] for row in rows) != list(
-            range(frame["expected_modes"])
-        ):
-            raise ValueError(f"Incomplete VIBFREQ mode labels for {molecule_id}")
-        try:
-            frequencies = _molecule_frequencies(
-                model, calc, frame, protocol, manifest["molecule_count_protocol"]
-            )
-        except (ValueError, RuntimeError) as exc:
-            logger.warning("VIBFREQ %s failed: %s", molecule_id, exc)
-            continue
-        for row in rows:
-            harmonic = float(frequencies[row["harmonic_rank"]])
-            harmonic_errors.append(abs(harmonic - row["reference"]))
-            experimental_errors.append(abs(harmonic - row["reference_experimental"]))
-
-    return {
-        "harmonic_mae_cm1": mean(harmonic_errors) if harmonic_errors else None,
-        "experimental_mae_cm1": mean(experimental_errors)
-        if experimental_errors
-        else None,
-        "success_rate": len(harmonic_errors) / len(mode_ids),
-    }
