@@ -65,9 +65,9 @@ lambench --local --tasks gscdb_v30 vibfreq --models MODEL_NAME
 ```
 
 V30 reports frequency errors from fixed-geometry energies. VIBFREQ reports
-harmonic and experimental MAE after relaxation and the fraction of modes
-successfully evaluated. Frequency errors are in cm⁻¹. `experimental_scale`
-defaults to `raw` and also accepts `paper_uniform` or `paper_regions`.
+the MAE of unscaled harmonic predictions against harmonic references and
+experimental fundamentals, along with the fraction of modes successfully
+evaluated. Frequency errors are in cm⁻¹.
 
 ## Contributing
 

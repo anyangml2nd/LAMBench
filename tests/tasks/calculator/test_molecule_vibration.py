@@ -123,7 +123,6 @@ def test_vibfreq_requires_relaxation_and_a_stable_spectrum(
             "frequency_convergence_abs_cm1": 1,
             "frequency_convergence_relative": 0.001,
             "imaginary_failure_below_cm1": -10,
-            "experimental_scaling": {"raw": 1},
         },
     }
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))

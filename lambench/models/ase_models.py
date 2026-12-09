@@ -280,11 +280,7 @@ class ASEModel(BaseLargeAtomModel):
                 from lambench.tasks.calculator.vibfreq.vibfreq import run_inference
 
                 assert task.test_data is not None
-                return {
-                    "metrics": run_inference(
-                        self, task.test_data, **(task.calculator_params or {})
-                    )
-                }
+                return {"metrics": run_inference(self, task.test_data)}
             elif task.task_name == "neb":
                 from lambench.tasks.calculator.neb.neb import run_inference
 

@@ -155,16 +155,11 @@ def _molecule_frequencies(
     return fine
 
 
-def run_inference(
-    model: ASEModel, test_data: Path, experimental_scale: str = "raw"
-) -> dict[str, float | None]:
+def run_inference(model: ASEModel, test_data: Path) -> dict[str, float | None]:
     manifest = json.loads((test_data / "manifest.json").read_text())
     if manifest["suite_id"] != "vibfreq" or manifest["readiness"] != "ready":
         raise ValueError(f"Invalid VIBFREQ release at {test_data}")
     protocol = manifest["protocol"]
-    scaling = protocol["experimental_scaling"]
-    if experimental_scale not in {"raw", "paper_uniform", "paper_regions"}:
-        raise ValueError(f"Unknown VIBFREQ experimental scale: {experimental_scale}")
 
     labels = defaultdict(list)
     for row in read_jsonl(test_data / "observables.jsonl.gz"):
@@ -199,17 +194,8 @@ def run_inference(
             continue
         for row in rows:
             harmonic = float(frequencies[row["harmonic_rank"]])
-            factor = scaling[experimental_scale]
-            if experimental_scale == "paper_regions":
-                region = sum(
-                    harmonic >= boundary
-                    for boundary in scaling["region_boundaries_cm1"]
-                )
-                factor = factor[region]
             harmonic_errors.append(abs(harmonic - row["reference"]))
-            experimental_errors.append(
-                abs(harmonic * factor - row["reference_experimental"])
-            )
+            experimental_errors.append(abs(harmonic - row["reference_experimental"]))
 
     return {
         "harmonic_mae_cm1": mean(harmonic_errors) if harmonic_errors else None,
