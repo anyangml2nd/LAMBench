@@ -6,7 +6,6 @@ import json
 import logging
 import math
 from collections import defaultdict
-from functools import partial
 from pathlib import Path
 from statistics import mean
 from typing import TYPE_CHECKING
@@ -43,38 +42,33 @@ def _bonds(
     ]
 
 
-def _relax(model: ASEModel, atoms: Atoms, calc: Calculator, protocol: dict) -> None:
+def _relax(atoms: Atoms, protocol: dict) -> None:
+    """Apply the VIBFREQ BFGS protocol with force and displacement thresholds."""
     start = previous = atoms.get_positions()
-
-    def converged(atoms: Atoms) -> bool:
-        nonlocal previous
-        positions = atoms.get_positions()
-        if not np.isfinite(positions).all() or np.linalg.norm(positions - start) > 50:
-            raise ValueError("geometry_diverged")
-        forces = atoms.get_forces()
-        if not np.isfinite(forces).all():
-            raise ValueError("nonfinite_forces")
-        displacement = positions - previous
-        previous = positions
-        return (
-            np.linalg.norm(forces, axis=1).max() <= protocol["fmax_eV_angstrom"]
-            and np.sqrt(np.mean(forces**2)) <= protocol["frms_eV_angstrom"]
-            and np.abs(displacement).max() <= protocol["displacement_max_angstrom"]
-            and np.sqrt(np.mean(displacement**2))
-            <= protocol["displacement_rms_angstrom"]
-        )
-
-    relaxed = model.run_ase_relaxation(
-        atoms,
-        calc,
-        steps=protocol["max_steps"],
-        fix_symmetry=False,
-        relax_cell=False,
-        optimizer=partial(BFGS, maxstep=protocol["max_step_angstrom"]),
-        convergence_check=converged,
-    )
-    if relaxed is None:
-        raise ValueError("optimization_not_converged")
+    with BFGS(atoms, logfile=None, maxstep=protocol["max_step_angstrom"]) as optimizer:
+        for step in range(protocol["max_steps"] + 1):
+            positions = atoms.get_positions()
+            if (
+                not np.isfinite(positions).all()
+                or np.linalg.norm(positions - start) > 50
+            ):
+                raise ValueError("geometry_diverged")
+            forces = atoms.get_forces()
+            if not np.isfinite(forces).all():
+                raise ValueError("nonfinite_forces")
+            displacement = positions - previous
+            if (
+                np.linalg.norm(forces, axis=1).max() <= protocol["fmax_eV_angstrom"]
+                and np.sqrt(np.mean(forces**2)) <= protocol["frms_eV_angstrom"]
+                and np.abs(displacement).max() <= protocol["displacement_max_angstrom"]
+                and np.sqrt(np.mean(displacement**2))
+                <= protocol["displacement_rms_angstrom"]
+            ):
+                return
+            if step < protocol["max_steps"]:
+                previous = positions
+                optimizer.step()
+    raise ValueError("optimization_not_converged")
 
 
 def _finite_hessian(atoms: Atoms, step: float) -> np.ndarray:
@@ -136,7 +130,7 @@ def _molecule_frequencies(
     initial_bonds = _bonds(atoms, radii, cutoff)
     if initial_bonds != sorted(tuple(sorted(pair)) for pair in frame["source_bonds"]):
         raise ValueError("starting_geometry_graph_mismatch")
-    _relax(model, atoms, calc, protocol)
+    _relax(atoms, protocol)
     if _bonds(atoms, radii, cutoff) != initial_bonds:
         raise ValueError("optimized_connectivity_changed")
     for check in frame.get("conformer_checks", []):
