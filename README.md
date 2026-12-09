@@ -75,6 +75,14 @@ cannot evaluate. It reports both MAEs when all modes succeed. The unscaled
 harmonic predictions are compared with harmonic references and experimental
 fundamentals. Frequency errors are in cm⁻¹.
 
+For repeatable V30 runs, configure determinism before loading the model in a
+process dedicated to V30. For PyTorch on CUDA, set
+`CUBLAS_WORKSPACE_CONFIG=:4096:8` and call
+`torch.use_deterministic_algorithms(True)`. For TensorFlow, call
+`tf.config.experimental.enable_op_determinism()`. Results from legacy TensorFlow
+sessions and custom operators still need to be checked for repeatability. Keep
+the checkpoint, batch size, software, and hardware fixed when comparing runs.
+
 ## Contributing
 
 We welcome contributions from the community. To contribute, please fork the repository, create a new branch, and submit a pull request with your changes.

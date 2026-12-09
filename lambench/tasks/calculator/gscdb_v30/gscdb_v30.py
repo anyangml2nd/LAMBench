@@ -4,9 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from statistics import median
 from typing import TYPE_CHECKING
@@ -26,30 +23,6 @@ ELECTRON_MASS_KG = 9.10938370e-31
 BOHR_ANGSTROM = 0.529177211
 HARTREE_PER_WAVENUMBER = 4.55633528e-6
 CURVATURE_UNIT_FACTOR = 1 / (AMU_KG / ELECTRON_MASS_KG * (1 / BOHR_ANGSTROM) ** 2)
-
-
-@contextmanager
-def _deterministic_torch() -> Iterator[None]:
-    try:
-        import torch
-    except ModuleNotFoundError as exc:
-        if exc.name != "torch":
-            raise
-        yield
-        return
-
-    deterministic = torch.are_deterministic_algorithms_enabled()
-    warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
-    workspace_key = "CUBLAS_WORKSPACE_CONFIG"
-    workspace_added = workspace_key not in os.environ
-    os.environ.setdefault(workspace_key, ":4096:8")
-    try:
-        torch.use_deterministic_algorithms(True)
-        yield
-    finally:
-        torch.use_deterministic_algorithms(deterministic, warn_only=warn_only)
-        if workspace_added:
-            os.environ.pop(workspace_key, None)
 
 
 def _frequency(energy_difference_hartree: float, step: float) -> float:
@@ -80,18 +53,17 @@ def run_inference(model: ASEModel, test_data: Path) -> dict[str, float]:
     ):
         raise ValueError("Incomplete GSCDB V30 geometries")
 
+    calc = model.calc
     energies = {}
-    with _deterministic_torch():
-        calc = model.calc
-        for atoms in frames:
-            frame_id = atoms.info["id"]
-            if atoms.pbc.any():
-                raise ValueError(f"Expected a nonperiodic geometry for {frame_id}")
-            attach_molecule_calculator(atoms, model, calc)
-            energy = float(atoms.get_potential_energy())
-            if not math.isfinite(energy):
-                raise ValueError(f"Non-finite energy for {frame_id}")
-            energies[frame_id] = energy
+    for atoms in frames:
+        frame_id = atoms.info["id"]
+        if atoms.pbc.any():
+            raise ValueError(f"Expected a nonperiodic geometry for {frame_id}")
+        attach_molecule_calculator(atoms, model, calc)
+        energy = float(atoms.get_potential_energy())
+        if not math.isfinite(energy):
+            raise ValueError(f"Non-finite energy for {frame_id}")
+        energies[frame_id] = energy
 
     errors = []
     for mode in modes:
