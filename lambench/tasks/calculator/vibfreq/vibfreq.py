@@ -21,10 +21,22 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+EV_JOULES = 1.602176634e-19
+SQUARE_ANGSTROM_M2 = 1e-20
+AMU_KG = 1.66053906660e-27
+LIGHT_SPEED_CM_PER_SECOND = 29_979_245_800
+
 # Convert sqrt(eV / Å² / amu) from angular frequency to cm⁻¹.
-CM1_FACTOR = math.sqrt(1.602176634e-19 / (1e-20 * 1.66053906660e-27)) / (
-    2 * math.pi * 29979245800
+CM1_FACTOR = math.sqrt(EV_JOULES / (SQUARE_ANGSTROM_M2 * AMU_KG)) / (
+    2 * math.pi * LIGHT_SPEED_CM_PER_SECOND
 )
+
+GEOMETRY_DISPLACEMENT_NORM_LIMIT_ANGSTROM = 50.0
+LINEARITY_TOLERANCE = 1e-4
+LINEARITY_SCALE_FLOOR = 1.0
+RIGID_MODE_RANK_TOLERANCE = 1e-7
+FULL_TURN_DEGREES = 360
+HALF_TURN_DEGREES = FULL_TURN_DEGREES / 2
 
 
 def run_inference(model: ASEModel, test_data: Path) -> dict[str, float | None]:
@@ -86,7 +98,8 @@ def _relax(atoms: Atoms, protocol: dict) -> None:
             positions = atoms.get_positions()
             if (
                 not np.isfinite(positions).all()
-                or np.linalg.norm(positions - start) > 50
+                or np.linalg.norm(positions - start)
+                > GEOMETRY_DISPLACEMENT_NORM_LIMIT_ANGSTROM
             ):
                 raise ValueError("geometry_diverged")
             forces = atoms.get_forces()
@@ -140,9 +153,10 @@ def _vibrational_spectra(
     rigid = [(mode * roots[:, None]).ravel() for mode in translations + rotations]
     vectors, singular, _ = np.linalg.svd(np.stack(rigid, axis=1), full_matrices=True)
     rank = 5 if linear else 6
-    if linear and singular[-1] > max(singular[0], 1) * 1e-4:
+    linearity_threshold = max(singular[0], LINEARITY_SCALE_FLOOR) * LINEARITY_TOLERANCE
+    if linear and singular[-1] > linearity_threshold:
         raise ValueError("linear_reference_became_bent")
-    if singular[rank - 1] < singular[0] * 1e-7:
+    if singular[rank - 1] < singular[0] * RIGID_MODE_RANK_TOLERANCE:
         raise ValueError("rigid_mode_rank_mismatch")
 
     basis = vectors[:, rank:]
@@ -167,7 +181,8 @@ def _molecule_frequencies(atoms: Atoms, protocol: dict) -> np.ndarray:
         raise ValueError("optimized_connectivity_changed")
     for check in atoms.info.get("conformer_checks", []):
         angle = atoms.get_dihedral(*check["indices"])
-        error = (angle - check["target_degrees"] + 180) % 360 - 180
+        difference = angle - check["target_degrees"]
+        error = (difference + HALF_TURN_DEGREES) % FULL_TURN_DEGREES - HALF_TURN_DEGREES
         if abs(error) > check["tolerance_degrees"]:
             raise ValueError("specified_conformer_changed")
 
