@@ -56,7 +56,7 @@ To reproduce the results locally or test a custom model, please refer to the `AS
 
 ### Molecular vibrations
 
-The GSCDB V30 and VIBFREQ tasks use `gscdb_v30/` and `vibfreq/` under
+The GSCDB V30 and VIBFREQ tasks use `gscdb_v30/` and `vibfreq_1295/` under
 `/aisi-nas/public/LAMBench-PC-TestData`. Both tasks read `structures.traj` and
 `reference.json`. V30 stores its finite-difference labels in `reference.json`.
 VIBFREQ stores each molecule's mode labels in harmonic frequency order in the
@@ -69,10 +69,11 @@ lambench --local --tasks gscdb_v30 vibfreq --models MODEL_NAME
 ```
 
 V30 reports frequency errors from fixed-geometry energies. VIBFREQ evaluates
-all 1,180 modes from 126 molecules in the LAMBench release. It reports the
-fraction of modes successfully evaluated and reports both MAEs when all modes
-succeed. The unscaled harmonic predictions are compared with harmonic references
-and experimental fundamentals. Frequency errors are in cm⁻¹.
+all 1,295 modes from 141 molecules in the original dataset. Every mode counts
+toward the success rate, including modes from molecules with elements the model
+cannot evaluate. It reports both MAEs when all modes succeed. The unscaled
+harmonic predictions are compared with harmonic references and experimental
+fundamentals. Frequency errors are in cm⁻¹.
 
 ## Contributing
 

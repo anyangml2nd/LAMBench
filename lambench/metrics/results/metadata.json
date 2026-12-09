@@ -854,7 +854,7 @@
     },
     "vibfreq": {
       "DISPLAY_NAME": "VIBFREQ",
-      "DESCRIPTION": "Harmonic vibrational frequencies after geometry optimization for 1,180 modes across 126 molecules.",
+      "DESCRIPTION": "Harmonic vibrational frequencies after geometry optimization for 1,295 modes across 141 molecules.",
       "domain": "Molecules",
       "harmonic_mae_cm1": {
         "DISPLAY_NAME": "Harmonic MAE (cm⁻¹)",
@@ -866,7 +866,7 @@
       },
       "success_rate": {
         "DISPLAY_NAME": "Mode Success Rate",
-        "DESCRIPTION": "Fraction of the 1,180 reference modes successfully evaluated. Both MAEs require complete coverage."
+        "DESCRIPTION": "Fraction of the 1,295 reference modes successfully evaluated. Both MAEs require complete coverage."
       }
     },
     "neb": {

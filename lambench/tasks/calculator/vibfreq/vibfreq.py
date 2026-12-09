@@ -59,6 +59,15 @@ def run_inference(model: ASEModel, test_data: Path) -> dict[str, float | None]:
         try:
             attach_molecule_calculator(atoms, model, calc)
             frequencies = _molecule_frequencies(atoms, reference["protocol"])
+        except KeyError as exc:
+            if not exc.args or exc.args[0] not in atoms.get_chemical_symbols():
+                raise
+            logger.warning(
+                "VIBFREQ %s failed: unsupported element %s",
+                atoms.info["id"],
+                exc.args[0],
+            )
+            continue
         except (ValueError, RuntimeError) as exc:
             logger.warning("VIBFREQ %s failed: %s", atoms.info["id"], exc)
             continue
