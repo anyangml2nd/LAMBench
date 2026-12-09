@@ -150,7 +150,7 @@ def test_vibfreq_requires_relaxation_and_a_stable_spectrum(
     if max_steps == 0:
         assert "VIBFREQ stable failed: optimization_not_converged" in caplog.text
 
-    if success_rate < 1:
+    if success_rate == 0:
         assert metrics == {
             "harmonic_mae_cm1": None,
             "experimental_mae_cm1": None,

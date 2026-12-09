@@ -71,9 +71,9 @@ lambench --local --tasks gscdb_v30 vibfreq --models MODEL_NAME
 V30 reports frequency errors from fixed-geometry energies. VIBFREQ evaluates
 all 1,295 modes from 141 molecules in the original dataset. Every mode counts
 toward the success rate, including modes from molecules with elements the model
-cannot evaluate. It reports both MAEs when all modes succeed. The unscaled
-harmonic predictions are compared with harmonic references and experimental
-fundamentals. Frequency errors are in cm⁻¹.
+cannot evaluate. For successfully evaluated modes, it reports both MAEs by
+comparing the unscaled harmonic predictions with harmonic references and
+experimental fundamentals. Frequency errors are in cm⁻¹.
 
 For repeatable V30 runs, configure determinism before loading the model in a
 process dedicated to V30. For PyTorch on CUDA, set

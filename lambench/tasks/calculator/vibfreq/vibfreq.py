@@ -78,10 +78,9 @@ def run_inference(model: ASEModel, test_data: Path) -> dict[str, float | None]:
             experimental_errors.append(abs(harmonic - mode["reference_experimental"]))
 
     successful_modes = len(harmonic_errors)
-    complete = successful_modes == expected_modes
     return {
-        "harmonic_mae_cm1": mean(harmonic_errors) if complete else None,
-        "experimental_mae_cm1": mean(experimental_errors) if complete else None,
+        "harmonic_mae_cm1": mean(harmonic_errors) if successful_modes else None,
+        "experimental_mae_cm1": mean(experimental_errors) if successful_modes else None,
         "success_rate": successful_modes / expected_modes,
     }
 

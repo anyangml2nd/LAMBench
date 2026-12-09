@@ -858,15 +858,15 @@
       "domain": "Molecules",
       "harmonic_mae_cm1": {
         "DISPLAY_NAME": "Harmonic MAE (cm⁻¹)",
-        "DESCRIPTION": "Mean absolute error against the reference harmonic frequencies."
+        "DESCRIPTION": "Mean absolute error against harmonic references over successfully evaluated modes."
       },
       "experimental_mae_cm1": {
         "DISPLAY_NAME": "Experimental Fundamental MAE (cm⁻¹)",
-        "DESCRIPTION": "Mean absolute error of unscaled harmonic frequencies against paired experimental fundamentals."
+        "DESCRIPTION": "Mean absolute error of unscaled harmonic frequencies against paired experimental fundamentals over successfully evaluated modes."
       },
       "success_rate": {
         "DISPLAY_NAME": "Mode Success Rate",
-        "DESCRIPTION": "Fraction of the 1,295 reference modes successfully evaluated. Both MAEs require complete coverage."
+        "DESCRIPTION": "Fraction of the 1,295 reference modes successfully evaluated."
       }
     },
     "neb": {
