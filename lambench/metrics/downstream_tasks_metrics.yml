@@ -15,9 +15,9 @@ gscdb_v30:
 vibfreq:
   domain: Molecules
   metrics: [harmonic_mae_cm1, experimental_mae_cm1]
-  dummy: # Zero-force calculator on the 496 legacy-board modes
-    harmonic_mae_cm1: 1476.5878629032259
-    experimental_mae_cm1: 1430.273779591734
+  dummy: # Zero-energy, zero-force calculator on all 1,180 released modes
+    harmonic_mae_cm1: 1428.5085254237288
+    experimental_mae_cm1: 1382.8303310770339
 neb:
   domain: Catalysis
   metrics: [MAE_Ea, MAE_dE, ø_Desorption, ø_Dissociation, ø_Transfer]

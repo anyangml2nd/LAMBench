@@ -21,7 +21,7 @@ gscdb_v30:
   test_data: /aisi-nas/public/LAMBench-PC-TestData/gscdb_v30
   calculator_params: null
 vibfreq:
-  test_data: /aisi-nas/public/LAMBench-PC-TestData/vibfreq_legacy_496
+  test_data: /aisi-nas/public/LAMBench-PC-TestData/vibfreq
   calculator_params: null
 neb:
   test_data: /bohr/lambench-neb-b1ln/v1/OC20NEB-OOD
