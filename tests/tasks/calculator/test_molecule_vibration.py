@@ -78,13 +78,25 @@ def test_gscdb_uses_energy_difference_on_trajectory_frames(
     )
 
 
-@pytest.mark.parametrize("max_steps", [100, 0])
+@pytest.mark.parametrize(
+    ("max_steps", "include_unstable", "success_rate"),
+    [(100, False, 1.0), (100, True, 0.5), (0, True, 0.0)],
+)
 def test_vibfreq_requires_relaxation_and_a_stable_spectrum(
-    tmp_path, valid_model_data, mock_record_count, caplog, max_steps
+    tmp_path,
+    valid_model_data,
+    mock_record_count,
+    caplog,
+    max_steps,
+    include_unstable,
+    success_rate,
 ):
+    molecules = [("stable", 1, 0.76)]
+    if include_unstable:
+        molecules.append(("unstable", 3, 0.74))
     reference = {
-        "structures": 2,
-        "observations": 2,
+        "structures": len(molecules),
+        "observations": len(molecules),
         "protocol": {
             "radii_angstrom": {"H": 0.31},
             "cutoff_multiplier": 1.25,
@@ -123,7 +135,7 @@ def test_vibfreq_requires_relaxation_and_a_stable_spectrum(
                     ],
                 },
             )
-            for key, spin, length in [("stable", 1, 0.76), ("unstable", 3, 0.74)]
+            for key, spin, length in molecules
         ],
     )
 
@@ -133,14 +145,17 @@ def test_vibfreq_requires_relaxation_and_a_stable_spectrum(
         "vibfreq", tmp_path, valid_model_data, mock_record_count, calculator
     )
 
-    assert "VIBFREQ unstable failed: imaginary_vibrational_mode" in caplog.text
+    if include_unstable:
+        assert "VIBFREQ unstable failed: imaginary_vibrational_mode" in caplog.text
     if max_steps == 0:
+        assert "VIBFREQ stable failed: optimization_not_converged" in caplog.text
+
+    if success_rate < 1:
         assert metrics == {
             "harmonic_mae_cm1": None,
             "experimental_mae_cm1": None,
-            "success_rate": 0,
+            "success_rate": success_rate,
         }
-        assert "VIBFREQ stable failed: optimization_not_converged" in caplog.text
         return
 
     # For a diatomic stretch, the only frequency is proportional to sqrt(k / reduced mass).
@@ -149,7 +164,7 @@ def test_vibfreq_requires_relaxation_and_a_stable_spectrum(
         {
             "harmonic_mae_cm1": harmonic - 1000,
             "experimental_mae_cm1": harmonic - 900,
-            "success_rate": 0.5,
+            "success_rate": success_rate,
         },
         abs=0.01,
     )
