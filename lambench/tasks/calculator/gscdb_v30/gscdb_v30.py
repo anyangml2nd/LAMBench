@@ -17,13 +17,17 @@ if TYPE_CHECKING:
 
 HARTREE_EV = 27.211386245988
 
+# Use the conversion constants from the GSCDB analysis.
+AMU_KG = 1.66053907e-27
+ELECTRON_MASS_KG = 9.10938370e-31
+BOHR_ANGSTROM = 0.529177211
+HARTREE_PER_WAVENUMBER = 4.55633528e-6
+CURVATURE_UNIT_FACTOR = 1 / (AMU_KG / ELECTRON_MASS_KG * (1 / BOHR_ANGSTROM) ** 2)
+
 
 def _frequency(energy_difference_hartree: float, step: float) -> float:
-    # Follow the unit conversion and signed curvature convention in GSCDB's analysis.
-    factor = 1 / (1.66053907e-27 / 9.10938370e-31 * (1 / 0.529177211) ** 2)
-    wave_number = (
-        math.sqrt(abs(energy_difference_hartree) / step**2 * factor) / 4.55633528e-6
-    )
+    curvature = abs(energy_difference_hartree) / step**2 * CURVATURE_UNIT_FACTOR
+    wave_number = math.sqrt(curvature) / HARTREE_PER_WAVENUMBER
     return math.copysign(wave_number, energy_difference_hartree)
 
 
