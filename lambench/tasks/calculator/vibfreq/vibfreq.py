@@ -5,20 +5,18 @@ from __future__ import annotations
 import json
 import logging
 import math
-from collections import defaultdict
 from pathlib import Path
 from statistics import mean
 from typing import TYPE_CHECKING
 
 import numpy as np
 from ase import Atoms
+from ase.io import read
 from ase.optimize import BFGS
 
-from lambench.tasks.calculator.molecule_utils import molecule_atoms, read_jsonl
+from lambench.tasks.calculator.molecule_utils import attach_molecule_calculator
 
 if TYPE_CHECKING:
-    from ase.calculators.calculator import Calculator
-
     from lambench.models.ase_models import ASEModel
 
 logger = logging.getLogger(__name__)
@@ -30,25 +28,31 @@ CM1_FACTOR = math.sqrt(1.602176634e-19 / (1e-20 * 1.66053906660e-27)) / (
 
 
 def run_inference(model: ASEModel, test_data: Path) -> dict[str, float | None]:
-    manifest = json.loads((test_data / "manifest.json").read_text())
-    if manifest["suite_id"] != "vibfreq" or manifest["readiness"] != "ready":
-        raise ValueError(f"Invalid VIBFREQ release at {test_data}")
-    cases = _load_cases(test_data, manifest)
-    protocol = manifest["protocol"]
-    bond_protocol = manifest["molecule_count_protocol"]
+    reference = json.loads((test_data / "reference.json").read_text())
+    molecules = read(test_data / "structures.traj", index=":")
+    expected_modes = reference["observations"]
+    if (
+        len(molecules) != reference["structures"]
+        or len({atoms.info["id"] for atoms in molecules}) != len(molecules)
+        or not expected_modes
+        or sum(len(atoms.info["modes"]) for atoms in molecules) != expected_modes
+        or any(atoms.pbc.any() for atoms in molecules)
+    ):
+        raise ValueError("Incomplete or invalid VIBFREQ release")
 
     calc = model.calc
     harmonic_errors = []
     experimental_errors = []
-    for frame, modes in cases:
+    for atoms in molecules:
         try:
-            frequencies = _molecule_frequencies(
-                model, calc, frame, protocol, bond_protocol
-            )
+            attach_molecule_calculator(atoms, model, calc)
+            frequencies = _molecule_frequencies(atoms, reference["protocol"])
         except (ValueError, RuntimeError) as exc:
-            logger.warning("VIBFREQ %s failed: %s", frame["id"], exc)
+            logger.warning("VIBFREQ %s failed: %s", atoms.info["id"], exc)
             continue
-        for harmonic, mode in zip(frequencies.tolist(), modes, strict=True):
+        for harmonic, mode in zip(
+            frequencies.tolist(), atoms.info["modes"], strict=True
+        ):
             harmonic_errors.append(abs(harmonic - mode["reference"]))
             experimental_errors.append(abs(harmonic - mode["reference_experimental"]))
 
@@ -56,38 +60,8 @@ def run_inference(model: ASEModel, test_data: Path) -> dict[str, float | None]:
     return {
         "harmonic_mae_cm1": mean(harmonic_errors) if successful_modes else None,
         "experimental_mae_cm1": mean(experimental_errors) if successful_modes else None,
-        "success_rate": successful_modes / manifest["observations"],
+        "success_rate": successful_modes / expected_modes,
     }
-
-
-def _load_cases(test_data: Path, manifest: dict) -> list[tuple[dict, list[dict]]]:
-    frames = list(read_jsonl(test_data / "frames.jsonl.gz"))
-    observables = list(read_jsonl(test_data / "observables.jsonl.gz"))
-    modes_by_molecule = defaultdict(list)
-    for mode in observables:
-        modes_by_molecule[mode["terms"][0][0]].append(mode)
-
-    if (
-        len(frames) != manifest["structures"]
-        or {frame["id"] for frame in frames} != modes_by_molecule.keys()
-        or not observables
-        or len(observables) != manifest["observations"]
-        or len({mode["id"] for mode in observables}) != len(observables)
-    ):
-        raise ValueError("Incomplete VIBFREQ release coverage")
-
-    cases = []
-    for frame in frames:
-        molecule_id = frame["id"]
-        modes = sorted(
-            modes_by_molecule[molecule_id], key=lambda mode: mode["harmonic_rank"]
-        )
-        if [mode["harmonic_rank"] for mode in modes] != list(
-            range(frame["expected_modes"])
-        ):
-            raise ValueError(f"Incomplete VIBFREQ mode labels for {molecule_id}")
-        cases.append((frame, modes))
-    return cases
 
 
 def _bonds(
@@ -182,36 +156,25 @@ def _vibrational_spectra(
     return spectra
 
 
-def _molecule_frequencies(
-    model: ASEModel, calc: Calculator, frame: dict, protocol: dict, bond_protocol: dict
-) -> np.ndarray:
-    atoms = molecule_atoms(
-        model,
-        calc,
-        frame["symbols"],
-        frame["positions"],
-        frame["charge"],
-        frame["multiplicity"],
-        masses=frame["masses"],
-    )
-    radii = bond_protocol["radii_angstrom"]
-    cutoff = bond_protocol["cutoff_multiplier"]
-    source_bonds = sorted(tuple(sorted(pair)) for pair in frame["source_bonds"])
+def _molecule_frequencies(atoms: Atoms, protocol: dict) -> np.ndarray:
+    radii = protocol["radii_angstrom"]
+    cutoff = protocol["cutoff_multiplier"]
+    source_bonds = sorted(tuple(sorted(pair)) for pair in atoms.info["source_bonds"])
     if _bonds(atoms, radii, cutoff) != source_bonds:
         raise ValueError("starting_geometry_graph_mismatch")
     _relax(atoms, protocol)
     if _bonds(atoms, radii, cutoff) != source_bonds:
         raise ValueError("optimized_connectivity_changed")
-    for check in frame.get("conformer_checks", []):
+    for check in atoms.info.get("conformer_checks", []):
         angle = atoms.get_dihedral(*check["indices"])
         error = (angle - check["target_degrees"] + 180) % 360 - 180
         if abs(error) > check["tolerance_degrees"]:
             raise ValueError("specified_conformer_changed")
 
     coarse, fine = _vibrational_spectra(
-        atoms, frame["linear"], protocol["finite_difference_steps_angstrom"]
+        atoms, atoms.info["linear"], protocol["finite_difference_steps_angstrom"]
     )
-    if len(fine) != frame["expected_modes"]:
+    if len(fine) != len(atoms.info["modes"]):
         raise ValueError("vibrational_mode_count_mismatch")
     tolerance = protocol["frequency_convergence_abs_cm1"] + protocol[
         "frequency_convergence_relative"

@@ -56,9 +56,13 @@ To reproduce the results locally or test a custom model, please refer to the `AS
 
 ### Molecular vibrations
 
-Run the GSCDB V30 and VIBFREQ calculator tasks on a machine that can read the
-external `test_data` directories in `calculator_tasks.yml`. For a Bohrium run,
-set those paths to the corresponding mounted `/bohr/...` directories.
+The GSCDB V30 and VIBFREQ datasets are in `gscdb_v30/` and `vibfreq/` under
+`/aisi-nas/public/LAMBench-PC-TestData`. Both tasks read `structures.traj` and
+`reference.json`. V30 stores its finite-difference labels in `reference.json`.
+VIBFREQ stores each molecule's mode labels in harmonic frequency order in the
+trajectory and the evaluation protocol in `reference.json`. For a Bohrium run,
+set `test_data` in `calculator_tasks.yml` to the corresponding mounted
+`/bohr/...` directories.
 
 ```bash
 lambench --local --tasks gscdb_v30 vibfreq --models MODEL_NAME

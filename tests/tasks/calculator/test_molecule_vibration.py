@@ -1,9 +1,10 @@
-import gzip
 import json
 
 import numpy as np
 import pytest
+from ase import Atoms
 from ase.calculators.calculator import Calculator, all_changes
+from ase.io import write
 
 from lambench.tasks import CalculatorTask
 from lambench.workflow.entrypoint import gather_task_type
@@ -37,49 +38,26 @@ def _run_task(name, data, model_data, mock_record_count, calculator):
     return model.evaluate(task)["metrics"]
 
 
-def _write_jsonl(path, records):
-    opener = gzip.open if path.suffix == ".gz" else open
-    with opener(path, "wt") as stream:
-        for record in records:
-            stream.write(json.dumps(record) + "\n")
-
-
-def test_gscdb_uses_energy_difference_and_unpads_frames(
+def test_gscdb_uses_energy_difference_on_trajectory_frames(
     tmp_path, valid_model_data, mock_record_count
 ):
-    data = tmp_path
-    folder = data / "system" / "set.000"
-    folder.mkdir(parents=True)
-    (data / "manifest.json").write_text('{"type_map": ["H"]}')
-    (data / "suites.json").write_text('[{"id": "V30", "observables": 1}]')
-    np.save(
-        folder / "coord.npy",
-        [[[0, 0, 0], [length, 0, 0], [0, 0, 0]] for length in (0.741, 0.739, 0.74)],
-    )
-    np.save(folder / "real_atom_types.npy", [[0, 0, -1]] * 3)
-    np.save(folder / "charge_spin.npy", [[0, 1]] * 3)
-    _write_jsonl(
-        data / "frames.jsonl",
+    write(
+        tmp_path / "structures.traj",
         [
-            {
-                "structure_id": key,
-                "system": "system",
-                "set": "set.000",
-                "row": index,
-                "charge": 0,
-                "multiplicity": 1,
-                "pbc": False,
-                "multipole_field": {},
-            }
-            for index, key in enumerate(["plus", "minus", "center"])
+            Atoms(
+                "H2",
+                positions=[[0, 0, 0], [length, 0, 0]],
+                info={"id": key, "charge": 0, "spin": 1},
+            )
+            for key, length in [("plus", 0.741), ("minus", 0.739), ("center", 0.74)]
         ],
     )
-    _write_jsonl(
-        data / "observables.jsonl",
-        [
+    reference = {
+        "structures": 3,
+        "observations": 1,
+        "modes": [
             {
                 "id": "mode",
-                "dataset": "V30",
                 "finite_difference_step": 0.001,
                 "reference_value": 1042.9416,
                 "stoichiometry": [
@@ -88,10 +66,11 @@ def test_gscdb_uses_energy_difference_and_unpads_frames(
                 ],
             }
         ],
-    )
+    }
+    (tmp_path / "reference.json").write_text(json.dumps(reference))
 
     metrics = _run_task(
-        "gscdb_v30", data, valid_model_data, mock_record_count, BondSpring()
+        "gscdb_v30", tmp_path, valid_model_data, mock_record_count, BondSpring()
     )
 
     assert metrics == pytest.approx(
@@ -103,16 +82,12 @@ def test_gscdb_uses_energy_difference_and_unpads_frames(
 def test_vibfreq_requires_relaxation_and_a_stable_spectrum(
     tmp_path, valid_model_data, mock_record_count, caplog, max_steps
 ):
-    manifest = {
-        "suite_id": "vibfreq",
-        "readiness": "ready",
+    reference = {
         "structures": 2,
         "observations": 2,
-        "molecule_count_protocol": {
+        "protocol": {
             "radii_angstrom": {"H": 0.31},
             "cutoff_multiplier": 1.25,
-        },
-        "protocol": {
             "max_steps": max_steps,
             "max_step_angstrom": 0.04,
             "fmax_eV_angstrom": 1e-4,
@@ -125,35 +100,30 @@ def test_vibfreq_requires_relaxation_and_a_stable_spectrum(
             "imaginary_failure_below_cm1": -10,
         },
     }
-    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
-    _write_jsonl(
-        tmp_path / "frames.jsonl.gz",
+    (tmp_path / "reference.json").write_text(json.dumps(reference))
+    write(
+        tmp_path / "structures.traj",
         [
-            {
-                "id": key,
-                "symbols": ["H", "H"],
-                "positions": [[0, 0, 0], [length, 0, 0]],
-                "charge": 0,
-                "multiplicity": spin,
-                "masses": [1, 2],
-                "linear": True,
-                "source_bonds": [[0, 1]],
-                "expected_modes": 1,
-            }
+            Atoms(
+                "H2",
+                positions=[[0, 0, 0], [length, 0, 0]],
+                masses=[1, 2],
+                info={
+                    "id": key,
+                    "charge": 0,
+                    "spin": spin,
+                    "linear": True,
+                    "source_bonds": [[0, 1]],
+                    "modes": [
+                        {
+                            "id": f"{key}/mode_1",
+                            "reference": 1000,
+                            "reference_experimental": 900,
+                        }
+                    ],
+                },
+            )
             for key, spin, length in [("stable", 1, 0.76), ("unstable", 3, 0.74)]
-        ],
-    )
-    _write_jsonl(
-        tmp_path / "observables.jsonl.gz",
-        [
-            {
-                "id": f"{key}/mode_1",
-                "terms": [[key, 1]],
-                "harmonic_rank": 0,
-                "reference": 1000,
-                "reference_experimental": 900,
-            }
-            for key in ("stable", "unstable")
         ],
     )
 
